@@ -1,0 +1,5 @@
+bin/
+obj/
+# binarios de terceros y el exe compilado (ffmpeg pesa >200 MB, GitHub limita a 100 MB por archivo)
+tools/*.exe
+mediaflip.exe
