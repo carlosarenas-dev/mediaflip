@@ -42,6 +42,7 @@ namespace MediaFlip
         public bool Webp = true;
         public bool LimitWebp;
         public bool Gifski = true;
+        public bool Lossless = true;
         public string Dither = "sierra2_4a";
         public Color Matte = Color.White;
         public int Loops = 0;

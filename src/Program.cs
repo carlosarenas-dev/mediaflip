@@ -19,8 +19,8 @@ namespace MediaFlip
             Font = Theme.Base;
             BackColor = Theme.Bg;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(1060, 78 + 640);
-            MinimumSize = new Size(1076, 78 + 640 + 39);
+            ClientSize = new Size(1060, 78 + 664);
+            MinimumSize = new Size(1076, 78 + 664 + 39);
             AllowDrop = true;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 

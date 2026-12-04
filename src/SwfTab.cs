@@ -68,6 +68,7 @@ namespace MediaFlip
 		private ProgressBar bar;
 		private Label lblStatus;
 		private RadioButton rbGifski;
+		private RadioButton rbLossless;
 		private CheckBox chkWebp;
 		private bool onlyWebp;
 		private CheckBox chkInterp;
@@ -112,7 +113,7 @@ namespace MediaFlip
 			ForeColor = Theme.Text;
 			Font = Theme.Base;
 			AutoScroll = true;
-			AutoScrollMinSize = new Size(1060, 636);
+			AutoScrollMinSize = new Size(1060, 660);
 			Build();
 		}
 
@@ -157,6 +158,12 @@ namespace MediaFlip
 				return true;
 			case "--pngonly":
 				rbApng.Checked = true;
+				return true;
+			case "--gifski":
+				rbGifski.Checked = true;
+				return true;
+			case "--lossless":
+				rbLossless.Checked = true;
 				return true;
 			}
 			if (text.StartsWith("--fps="))
@@ -236,17 +243,17 @@ namespace MediaFlip
 
 			// ---- formato ----
 			var cFmt = new Card("Formato", 14, 244, 240, 140);
-			rbBoth = Theme.Rad("GIF y PNG animado", 14, 34, 210, true);
-			rbGif = Theme.Rad("Solo GIF", 14, 60, 210, false);
+			rbBoth = Theme.Rad("GIF y PNG animado", 14, 34, 210, false);
+			rbGif = Theme.Rad("Solo GIF", 14, 60, 210, true);
 			rbApng = Theme.Rad("Solo PNG animado (sin pérdida)", 14, 86, 220, false);
-			chkWebp = Theme.Chk("+ WebP animado (mejor calidad/peso)", 14, 112, 222, true);
+			chkWebp = Theme.Chk("+ WebP animado (mejor calidad/peso)", 14, 112, 222, false);
 			cFmt.Controls.AddRange(new Control[] { rbBoth, rbGif, rbApng, chkWebp });
 
 			// ---- animacion ----
 			var cAnim = new Card("Animación", 262, 244, 250, 140);
 			numFrames = Theme.Num(150, 32, 90, 0, 100000, 0);
-			numFps = Theme.Num(150, 60, 90, 0, 240, 60);
-			chkInterp = Theme.Chk("Interpolar movimiento (60 fps reales)", 12, 88, 234, true);
+			numFps = Theme.Num(150, 60, 90, 0, 240, 0);
+			chkInterp = Theme.Chk("Interpolar movimiento (60 fps reales)", 12, 88, 234, false);
 			chkForever = Theme.Chk("Repetir para siempre", 12, 114, 140, true);
 			numLoops = Theme.Num(156, 112, 84, 1, 1000, 1);
 			numLoops.Enabled = false;
@@ -276,7 +283,7 @@ namespace MediaFlip
 			lstFiles.SelectedIndexChanged += sizeChanged;
 
 			// ---- calidad del GIF ----
-			var cQ = new Card("Calidad del GIF  (equivalente a \"Guardar para Web\")", 14, 392, 760, 188);
+			var cQ = new Card("Calidad del GIF", 14, 392, 760, 212);
 			cQ.Anchor = TLR;
 			numColors = Theme.Num(130, 34, 70, 2, 256, 256);
 			cmbDither = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
@@ -291,25 +298,33 @@ namespace MediaFlip
 				using (var d = new ColorDialog { Color = matte, FullOpen = true })
 					if (d.ShowDialog() == DialogResult.OK) { matte = d.Color; pnlMatte.BackColor = matte; }
 			};
-			rbLocal = Theme.Rad("Selectiva por fotograma (puede parpadear, pesa más)", 410, 60, 340, false);
-			rbGlobal = Theme.Rad("Selectiva global (recomendada: estable y más ligera)", 410, 84, 340, false);
-			rbGifski = Theme.Rad("gifski (máxima calidad a poco peso, sin parpadeo)", 410, 108, 340, true);
+			rbLossless = Theme.Rad("Sin pérdida: colores exactos, sin grano ni bandas", 410, 60, 340, true);
+			rbLossless.Font = Theme.Bold;
+			rbGifski = Theme.Rad("gifski (muy buena calidad a poco peso)", 410, 84, 340, false);
+			rbGlobal = Theme.Rad("Paleta global de ffmpeg (estable y ligera)", 410, 108, 340, false);
+			rbLocal = Theme.Rad("Paleta por fotograma de ffmpeg (puede parpadear)", 410, 132, 340, false);
+			EventHandler palChanged = delegate { numColors.Enabled = rbLocal.Checked || rbGlobal.Checked; };
+			rbLossless.CheckedChanged += palChanged;
+			rbGifski.CheckedChanged += palChanged;
+			rbGlobal.CheckedChanged += palChanged;
+			rbLocal.CheckedChanged += palChanged;
+			numColors.Enabled = false;
 
-			chkLimit = Theme.Chk("Por peso máximo:", 12, 132, 150, false);
-			chk5 = Theme.Chk("5 MB", 166, 132, 62, true);
-			chk10 = Theme.Chk("10 MB", 232, 132, 70, true);
-			chk15 = Theme.Chk("15 MB", 306, 132, 70, true);
-			chkCustom = Theme.Chk("Otro:", 380, 132, 56, false);
+			chkLimit = Theme.Chk("Por peso máximo:", 12, 156, 150, false);
+			chk5 = Theme.Chk("5 MB", 166, 156, 62, true);
+			chk10 = Theme.Chk("10 MB", 232, 156, 70, true);
+			chk15 = Theme.Chk("15 MB", 306, 156, 70, true);
+			chkCustom = Theme.Chk("Otro:", 380, 156, 56, false);
 			numCustom = new NumericUpDown { DecimalPlaces = 1, Increment = 0.5m, Minimum = 0.5m, Maximum = 500m, Value = 8m };
-			numCustom.SetBounds(438, 130, 66, 24);
+			numCustom.SetBounds(438, 154, 66, 24);
 			chk5.Enabled = chk10.Enabled = chk15.Enabled = chkCustom.Enabled = numCustom.Enabled = false;
-			var lblMB = Theme.Lbl("MB", 508, 134, 28);
-			var lblLimNote = Theme.Hint("Solo ajusta la resolución; los FPS son los de Animación.", 536, 128, 216, 30);
+			var lblMB = Theme.Lbl("MB", 508, 158, 28);
+			var lblLimNote = Theme.Hint("Solo ajusta la resolución; los FPS son los de Animación.", 536, 152, 216, 30);
 			lblLimNote.Font = Theme.Small;
-			var lblApply = Theme.Lbl("Aplicar el límite a:", 12, 164, 130);
-			chkLimGif = Theme.Chk("GIF", 150, 160, 52, true);
-			chkLimPng = Theme.Chk("PNG animado", 206, 160, 112, true);
-			chkGif60 = Theme.Chk("Permitir GIF a más de 50 fps (en navegadores se ve lento)", 330, 160, 420, false);
+			var lblApply = Theme.Lbl("Aplicar el límite a:", 12, 188, 130);
+			chkLimGif = Theme.Chk("GIF", 150, 184, 52, true);
+			chkLimPng = Theme.Chk("PNG animado", 206, 184, 112, true);
+			chkGif60 = Theme.Chk("Permitir GIF a más de 50 fps (en navegadores se ve lento)", 330, 184, 420, false);
 			chkLimGif.Enabled = chkLimPng.Enabled = false;
 			chkCustom.CheckedChanged += delegate { numCustom.Enabled = chkCustom.Checked && chkLimit.Checked; };
 			chkLimit.CheckedChanged += delegate
@@ -321,7 +336,7 @@ namespace MediaFlip
 				Theme.Lbl("Colores:", 12, 38, 110), numColors,
 				Theme.Lbl("Tramado:", 12, 68, 110), cmbDither,
 				Theme.Lbl("Mate (fondo):", 12, 98, 110), pnlMatte, btnMatte,
-				Theme.Lbl("Paleta:", 410, 38, 100), rbLocal, rbGlobal, rbGifski,
+				Theme.Lbl("Método:", 410, 38, 100), rbLossless, rbGifski, rbGlobal, rbLocal,
 				chkLimit, chk5, chk10, chk15, chkCustom, numCustom, lblMB, lblLimNote,
 				lblApply, chkLimGif, chkLimPng, chkGif60 });
 
@@ -341,17 +356,17 @@ namespace MediaFlip
 			cPrev.Controls.AddRange(new Control[] { picPrev, lblPrevInfo, btnPrev, btnZoom });
 
 			// ---- registro ----
-			var cLog = new Card("Registro", 788, 384, 258, 196);
+			var cLog = new Card("Registro", 788, 384, 258, 220);
 			cLog.Anchor = TBR;
 			txtLog = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BackColor = Color.White, Font = Theme.Mono, BorderStyle = BorderStyle.None };
-			txtLog.SetBounds(12, 32, 234, 156);
+			txtLog.SetBounds(12, 32, 234, 180);
 			txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
 			cLog.Controls.Add(txtLog);
 
 			// ---- acciones ----
-			btnStart = Theme.Btn("Convertir", 14, 590, 130, 38, true);
-			btnCancel = Theme.Btn("Cancelar", 152, 590, 100, 38, false);
-			btnOpen = Theme.Btn("Abrir carpeta de salida", 260, 590, 170, 38, false);
+			btnStart = Theme.Btn("Convertir", 14, 614, 130, 38, true);
+			btnCancel = Theme.Btn("Cancelar", 152, 614, 100, 38, false);
+			btnOpen = Theme.Btn("Abrir carpeta de salida", 260, 614, 170, 38, false);
 			btnStart.Anchor = btnCancel.Anchor = btnOpen.Anchor = BL;
 			btnCancel.Enabled = false;
 			btnOpen.Enabled = false;
@@ -363,10 +378,10 @@ namespace MediaFlip
 					Process.Start("explorer.exe", "\"" + lastOutDir + "\"");
 			};
 			bar = new ProgressBar { Maximum = 1000 };
-			bar.SetBounds(446, 594, 600, 14);
+			bar.SetBounds(446, 618, 600, 14);
 			bar.Anchor = BLR;
 			lblStatus = new Label { Text = "Listo.", ForeColor = Theme.Muted, AutoEllipsis = true };
-			lblStatus.SetBounds(446, 612, 600, 20);
+			lblStatus.SetBounds(446, 636, 600, 20);
 			lblStatus.Anchor = BLR;
 
 			Controls.AddRange(new Control[] { cFiles, cOut, cFmt, cAnim, cSize, cQ, cPrev, cLog, btnStart, btnCancel, btnOpen, bar, lblStatus });
@@ -432,6 +447,7 @@ namespace MediaFlip
 			o.Colors = (int)numColors.Value;
 			o.LocalPalette = rbLocal.Checked;
 			o.Gifski = rbGifski.Checked;
+			o.Lossless = rbLossless.Checked;
 			o.Dither = Dithers[cmbDither.SelectedIndex][1];
 			o.Matte = matte;
 			o.Loops = chkForever.Checked ? 0 : (int)numLoops.Value;
@@ -711,7 +727,7 @@ namespace MediaFlip
 					string text12 = Path.Combine(text3, fileNameWithoutExtension + ".gif");
 					double s = fileBase + fileSpan * (num3 + (1.0 - num3) * (double)num13 / (double)num12);
 					double s2 = fileBase + fileSpan * (num3 + (1.0 - num3) * (double)(num13 + 1) / (double)num12);
-					Log(title + ": generando GIF (" + (o.LocalPalette ? "paleta por fotograma" : "paleta global") + ", " + o.Colors + " colores, " + Inv(num14) + " fps)...");
+					Log(title + ": generando GIF (" + GifMethodName(o) + ", " + Inv(num14) + " fps)...");
 					if (o.Gif60 && Math.Min(num6, num2) > 50.0)
 					{
 						Log("   aviso: GIF a " + Inv(Math.Min(num6, num2)) + " fps usa retardos de 1-2 cs; los navegadores reproducen los de 1 cs a 10 fps.");
@@ -998,6 +1014,10 @@ namespace MediaFlip
 
 		private string EncodeGifFile(string ffmpeg, string pattern, double rate, int w, int h, Options o, GifPlan plan, string outPath, string label, int frames, double s0, double s1)
 		{
+			if (o.Lossless)
+			{
+				return LosslessEncode(ffmpeg, pattern, rate, w, h, o, plan, outPath, label, frames, s0, s1);
+			}
 			if (UseGifski(o))
 			{
 				return GifskiEncode(ffmpeg, pattern, rate, w, h, o, plan, outPath, label, frames, s0, s1);
@@ -1041,6 +1061,121 @@ namespace MediaFlip
 					{
 					}
 				}
+			}
+		}
+
+		private static string GifMethodName(Options o)
+		{
+			if (o.Lossless) return "sin pérdida";
+			if (UseGifski(o)) return "gifski";
+			return (o.LocalPalette ? "paleta por fotograma" : "paleta global") + ", " + o.Colors + " colores";
+		}
+
+		/// <summary>
+		/// GIF sin pérdida: ffmpeg prepara los fotogramas finales (fondo mate, fps y tamaño) en PNG
+		/// y LosslessGif los escribe con paletas locales y subfotogramas (ver LosslessGif.cs).
+		/// </summary>
+		private string LosslessEncode(string ffmpeg, string pattern, double rate, int w, int h, Options o, GifPlan plan, string outPath, string label, int frames, double s0, double s1)
+		{
+			string dir = Path.Combine(Path.GetTempPath(), "s2g_ll_" + Guid.NewGuid().ToString("N"));
+			Directory.CreateDirectory(dir);
+			try
+			{
+				string extra = label != null ? "-progress pipe:1 " : "";
+				double mid = s0 + (s1 - s0) * 0.3;
+				string err = RunFfmpeg(ffmpeg, GifInputs(pattern, rate, w, h, o, extra) + "-filter_complex \"" + GifPre(o, plan, rate) + "\" -frames:v " + frames + " \"" + Path.Combine(dir, "%05d.png") + "\"", label != null ? label + " (preparando)" : "", frames, s0, mid);
+				if (cancel)
+				{
+					return null;
+				}
+				if (err != null)
+				{
+					return "ffmpeg: " + err;
+				}
+				string[] pngs = Directory.GetFiles(dir, "*.png");
+				Array.Sort(pngs, StringComparer.OrdinalIgnoreCase);
+				if (pngs.Length == 0)
+				{
+					return "no se generaron fotogramas";
+				}
+				int minDelay = o.Gif60 ? 1 : 2;
+				LosslessGif enc = null;
+				using (FileStream fs = new FileStream(outPath, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
+				{
+					for (int i = 0; i < pngs.Length; i++)
+					{
+						if (cancel)
+						{
+							return null;
+						}
+						int fw, fh;
+						int[] px = LoadRgb(pngs[i], out fw, out fh);
+						if (enc == null)
+						{
+							enc = new LosslessGif(fs, fw, fh, o.Loops, minDelay);
+						}
+						int delay = (int)Math.Round((i + 1) * 100.0 / plan.Fps) - (int)Math.Round(i * 100.0 / plan.Fps);
+						enc.AddFrame(px, delay);
+						if (label != null)
+						{
+							Status(label + " (sin pérdida) " + (i + 1) + "/" + pngs.Length, mid + (s1 - mid) * (i + 1) / pngs.Length);
+						}
+					}
+					enc.Finish();
+				}
+				if (label != null)
+				{
+					if (enc.ExactFrames == enc.TotalFrames)
+					{
+						Log("   sin pérdida: los " + enc.TotalFrames + " fotogramas son idénticos al original.");
+					}
+					else
+					{
+						Log("   sin pérdida: " + enc.ExactFrames + " de " + enc.TotalFrames + " fotogramas idénticos al original. El resto tiene degradados con más colores de los que caben en el tiempo de cada fotograma: quedan muy cerca (sin grano) y se afinan en los siguientes.");
+						if (plan.Fps > 26.0)
+						{
+							Log("   consejo: con menos FPS (p. ej. 0 = los del SWF, sin interpolar) cada fotograma tiene más tiempo para quedar exacto.");
+						}
+					}
+				}
+				return null;
+			}
+			finally
+			{
+				try
+				{
+					Directory.Delete(dir, recursive: true);
+				}
+				catch
+				{
+				}
+			}
+		}
+
+		private static int[] LoadRgb(string file, out int w, out int h)
+		{
+			using (Bitmap bmp = new Bitmap(file))
+			{
+				w = bmp.Width;
+				h = bmp.Height;
+				System.Drawing.Imaging.BitmapData data = bmp.LockBits(new Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+				int[] px = new int[w * h];
+				try
+				{
+					for (int y = 0; y < h; y++)
+					{
+						System.Runtime.InteropServices.Marshal.Copy(new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride), px, y * w, w);
+					}
+				}
+				finally
+				{
+					bmp.UnlockBits(data);
+				}
+				for (int i = 0; i < px.Length; i++)
+				{
+					px[i] &= 0xFFFFFF;
+				}
+				return px;
 			}
 		}
 
@@ -1125,6 +1260,15 @@ namespace MediaFlip
 			try
 			{
 				GifPlan gifPlan = MakePlan(scale, srcFps, sampleN, srcFps, w, h);
+				if (o.Lossless)
+				{
+					string text2 = LosslessEncode(ffmpeg, pattern, srcFps, w, h, o, gifPlan, text, null, sampleN, 0.0, 0.0);
+					if (text2 != null || !File.Exists(text))
+					{
+						throw new Exception("sin pérdida (muestra): " + text2);
+					}
+					return (double)new FileInfo(text).Length / (double)sampleN;
+				}
 				if (UseGifski(o))
 				{
 					string text2 = GifskiEncode(ffmpeg, pattern, srcFps, w, h, o, gifPlan, text, null, sampleN, 0.0, 0.0);
@@ -1476,6 +1620,7 @@ namespace MediaFlip
 			options.Colors = (int)numColors.Value;
 			options.LocalPalette = rbLocal.Checked;
 			options.Gifski = rbGifski.Checked;
+			options.Lossless = rbLossless.Checked;
 			options.Dither = Dithers[cmbDither.SelectedIndex][1];
 			options.Matte = matte;
 			options.Scale = (double)numScale.Value / 100.0;
@@ -1597,7 +1742,7 @@ namespace MediaFlip
 						val2?.Dispose();
 					}
 					string text6 = Path.Combine(text, "q.png");
-					string text7 = "[1:v][0:v]overlay=shortest=1:format=auto,format=rgb24,split[a][b];[a]" + GifPaletteFilter(o).Replace(":new=1", "");
+					string text7 = o.Lossless ? "[1:v][0:v]overlay=shortest=1:format=auto,format=rgb24" : "[1:v][0:v]overlay=shortest=1:format=auto,format=rgb24,split[a][b];[a]" + GifPaletteFilter(o).Replace(":new=1", "");
 					StringBuilder stringBuilder = new StringBuilder();
 					if (Run(text2, "-y -hide_banner -loglevel error -i \"" + text4 + "\" -f lavfi -i \"" + MatteBg(o, w, h, 1.0) + "\" -filter_complex \"" + text7 + "\" -frames:v 1 \"" + text6 + "\"", null, null, stringBuilder) != 0 || !File.Exists(text6))
 					{
@@ -1630,6 +1775,16 @@ namespace MediaFlip
 						if (text9.Length == 0)
 						{
 							text9 = null;
+						}
+					}
+					else if (o.Gif && o.Lossless)
+					{
+						try
+						{
+							num10 = SampleGifBytes(text2, text5, array.Length, num4, w, h, o, 1.0) * (double)num9;
+						}
+						catch
+						{
 						}
 					}
 					else if (o.Gif)
