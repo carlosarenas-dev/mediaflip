@@ -11,11 +11,12 @@ using System.Windows.Forms;
 namespace MediaFlip
 {
     /// <summary>
-    /// Pestaña "MOV a MP4".
-    ///  - Idéntico (por defecto): copia el video si cabe en MP4; si no, lo comprime sin pérdida.
+    /// Pestaña "Video a MP4 / WebM".
+    ///  - Para web (por defecto): H.264 (MP4) o VP9 (WebM) de 8 bits 4:2:0 con calidad CRF y un
+    ///    bitrate máximo; si el original ya cumple, se copia tal cual. HDR pasa a SDR.
+    ///  - Idéntico: copia el video si cabe en el contenedor; si no, lo comprime sin pérdida.
     ///    Al terminar compara fotograma a fotograma (MD5) que el resultado es idéntico.
-    ///  - Visualmente idéntico: H.264/HEVC con calidad fija (CRF), mucho más ligero y compatible.
-    ///  - Peso exacto: dos pasadas para clavar el tamaño pedido.
+    ///  - Peso exacto: dos pasadas para clavar el tamaño pedido, conservando el color del original.
     /// La lógica de qué códec y opciones usar está en MovPlan.cs.
     /// </summary>
     internal class MovTab : UserControl
@@ -27,15 +28,16 @@ namespace MediaFlip
 
         string ffmpeg;
         TextBox txtIn, txtOut;
-        RadioButton rIdent, rCrf, rSize;
+        RadioButton rWeb, rIdent, rSize, rMp4, rWebm;
+        Label lblWeb;
         CheckBox chkVerify;
-        NumericUpDown numMB, numCrf;
+        NumericUpDown numMB, numCrf, numKbps;
         Label lblInfo, lblIdent, lblEst, lblStatus;
         ProgressBar bar;
         Button btnConv, btnEst;
         VideoInfo info;
-        VideoPlan vplan;
-        AudioPlan aplan;
+        VideoPlan vplan, wplan;
+        AudioPlan aplan, waplan;
         volatile Process cur;
         volatile bool cancel;
         bool busy;
@@ -76,19 +78,28 @@ namespace MediaFlip
 
             // ---- modo ----
             var cMode = new Card("Modo de conversión", 14, 158, 640, 236);
-            rIdent = Theme.Rad("Idéntico: sin ninguna pérdida ni cambio de color (recomendado)", 14, 34, 610, true);
-            rIdent.Font = Theme.Bold;
-            lblIdent = Theme.Hint("Si el video ya está en H.264/HEVC se copia tal cual (instantáneo, mismo peso). Si no (ProRes, Animation...), se comprime sin pérdida.", 32, 56, 596, 40);
+            rWeb = Theme.Rad("Para subir a la web: ligero y se ve bien en cualquier página (recomendado)", 14, 34, 610, true);
+            rWeb.Font = Theme.Bold;
+            lblWeb = Theme.Hint("Video de 8 bits compatible con todos los navegadores, sin pasar del bitrate máximo. Si el video ya cumple, se copia tal cual.", 32, 56, 596, 34);
+            lblWeb.Font = Theme.Small;
+            lblWeb.AutoEllipsis = true;
+            var lCrf = Theme.Lbl("Calidad (CRF):", 32, 96, 100);
+            numCrf = Theme.Num(134, 93, 56, 0, 40, 16);
+            var lKbps = Theme.Lbl("Bitrate máximo (kbps):", 212, 96, 150);
+            numKbps = Theme.Num(364, 93, 90, 500, 200000, 16000);
+            numKbps.Increment = 1000;
+            tips.SetToolTip(numCrf, "Menos = más calidad. 16 en MP4 y 18 en WebM no se distinguen del original.");
+            tips.SetToolTip(numKbps, "El video nunca pasará de este bitrate (video + audio), aunque el original tenga más.");
+            rIdent = Theme.Rad("Idéntico: sin ninguna pérdida (archivo grande; para guardar o editar)", 14, 130, 610, false);
+            lblIdent = Theme.Hint("", 32, 152, 596, 18);
             lblIdent.Font = Theme.Small;
             lblIdent.AutoEllipsis = true;
-            chkVerify = Theme.Chk("Comprobar al terminar que es idéntico, fotograma a fotograma", 32, 96, 560, true);
-            rCrf = Theme.Rad("Visualmente idéntico, mucho más ligero y compatible   CRF:", 14, 130, 360, false);
-            numCrf = Theme.Num(378, 128, 56, 0, 35, 16);
-            rSize = Theme.Rad("Re-codificar a un peso exacto (MB):", 14, 162, 360, false);
-            numMB = Theme.Num(378, 160, 80, 1, 100000, 25);
+            chkVerify = Theme.Chk("Comprobar al terminar que es idéntico, fotograma a fotograma", 32, 170, 560, true);
+            rSize = Theme.Rad("Re-codificar a un peso exacto (MB):", 14, 200, 300, false);
+            tips.SetToolTip(rSize, "Mantiene los colores del original: misma profundidad (8/10/12 bits), mismo submuestreo, mismo rango y HDR. Solo baja la nitidez si el peso es pequeño.");
+            numMB = Theme.Num(318, 198, 80, 1, 100000, 25);
             numMB.DecimalPlaces = 1;
-            var hintCrf = Theme.Hint("CRF: 0 = sin pérdida, 16 = imposible de distinguir a la vista; más alto = más ligero.", 32, 196, 596, 20);
-            cMode.Controls.AddRange(new Control[] { rIdent, lblIdent, chkVerify, rCrf, numCrf, rSize, numMB, hintCrf });
+            cMode.Controls.AddRange(new Control[] { rWeb, lblWeb, lCrf, numCrf, lKbps, numKbps, rIdent, lblIdent, chkVerify, rSize, numMB });
 
             // ---- estimación ----
             var cEst = new Card("Peso estimado", 668, 158, 378, 236);
@@ -100,23 +111,28 @@ namespace MediaFlip
             cEst.Controls.AddRange(new Control[] { lblEst, btnEst });
 
             EventHandler upd = delegate { chkVerify.Enabled = rIdent.Checked; if (info != null) QuickEstimate(); };
-            rIdent.CheckedChanged += upd; rCrf.CheckedChanged += upd; rSize.CheckedChanged += upd;
-            numMB.ValueChanged += upd; numCrf.ValueChanged += upd;
+            rIdent.CheckedChanged += upd; rWeb.CheckedChanged += upd; rSize.CheckedChanged += upd;
+            numMB.ValueChanged += upd;
+            EventHandler replan = delegate { if (info != null && !busy) Plan(); };
+            numCrf.ValueChanged += replan; numKbps.ValueChanged += replan;
 
             // ---- salida ----
-            var cOut = new Card("Guardar como", 14, 402, 1032, 86);
+            var cOut = new Card("Guardar como", 14, 402, 1032, 104);
             cOut.Anchor = TLR;
+            rMp4 = Theme.Rad("MP4  (H.264 / HEVC: se reproduce en todas partes)", 80, 34, 360, true);
+            rWebm = Theme.Rad("WebM  (VP9: para la web; conserva la transparencia)", 450, 34, 380, false);
+            rWebm.CheckedChanged += delegate { FormatChanged(); };
             txtOut = new TextBox { BorderStyle = BorderStyle.FixedSingle };
-            txtOut.SetBounds(12, 36, 900, 26);
+            txtOut.SetBounds(12, 66, 900, 26);
             txtOut.Anchor = TLR;
-            var bOut = Theme.Btn("Cambiar...", 924, 34, 96, 30, false);
+            var bOut = Theme.Btn("Cambiar...", 924, 64, 96, 30, false);
             bOut.Anchor = TR;
             bOut.Click += delegate
             {
-                using (var d = new SaveFileDialog { Filter = "MP4|*.mp4", FileName = Path.GetFileName(txtOut.Text) })
+                using (var d = new SaveFileDialog { Filter = Webm ? "WebM|*.webm" : "MP4|*.mp4", FileName = Path.GetFileName(txtOut.Text) })
                     if (d.ShowDialog() == DialogResult.OK) txtOut.Text = d.FileName;
             };
-            cOut.Controls.AddRange(new Control[] { txtOut, bOut });
+            cOut.Controls.AddRange(new Control[] { Theme.Lbl("Formato:", 12, 37, 66), rMp4, rWebm, txtOut, bOut });
 
             // ---- acción ----
             bar = new ProgressBar { Minimum = 0, Maximum = 100 };
@@ -134,37 +150,70 @@ namespace MediaFlip
 
         public void Shutdown() { Cancel(); }
 
-        // ---------- análisis ----------
-        public void LoadFile(string path)
+        bool Webm { get { return rWebm.Checked; } }
+
+        /// <summary>Cambio entre MP4 y WebM: extensión, calidad por defecto y plan de conversión.</summary>
+        void FormatChanged()
         {
-            if (!File.Exists(ffmpeg)) { MessageBox.Show(this, "Falta tools\\ffmpeg.exe", AppName); return; }
             if (busy) return;
-            txtIn.Text = path;
-            txtOut.Text = Path.Combine(Path.GetDirectoryName(path), Path.GetFileNameWithoutExtension(path) + (path.ToLower().EndsWith(".mp4") ? "_conv" : "") + ".mp4");
-            info = MovPlan.Parse(RunCapture("-hide_banner -i \"" + path + "\""), new FileInfo(path).Length);
-            vplan = MovPlan.Identical(info);
-            aplan = MovPlan.Audio(info);
+            bool w = Webm;
+            if (txtOut.Text.Length > 0) txtOut.Text = Path.ChangeExtension(txtOut.Text, w ? ".webm" : ".mp4");
+            if (w && numCrf.Value == 16) numCrf.Value = 18;
+            else if (!w && numCrf.Value == 18) numCrf.Value = 16;
+            if (info != null) Plan();
+        }
 
-            string col = info.Prim != "" ? info.Prim + (info.Trc != info.Prim ? "/" + info.Trc : "") : info.Space != "" ? info.Space : "sin etiqueta";
-            lblInfo.Text = string.Format("Video: {0} ({1}, color {2})     Audio: {3}\nDuración: {4}     Peso: {5}",
-                info.VCodec, info.PixFmt, col, info.HasAudio ? info.ACodec : "no", TimeSpan.FromSeconds(Math.Round(info.Dur)), MB(info.Size));
+        void Plan()
+        {
+            bool w = Webm;
+            int akbps;
+            waplan = MovPlan.WebAudio(info, w, out akbps);
+            wplan = MovPlan.Web(info, w, (int)numCrf.Value, (int)numKbps.Value, akbps);
+            string web = "Este video: " + wplan.Describe + "; " + waplan.Describe + ".";
+            lblWeb.Text = web;
+            tips.SetToolTip(lblWeb, web);
 
+            vplan = MovPlan.Identical(info, w);
+            aplan = MovPlan.Audio(info, w);
             string how = "Este video: " + vplan.Describe + "; " + aplan.Describe + ".";
-            if (!vplan.Copy) how += " Ojo: el MP4 sin pérdida se ve en VLC, mpv, DaVinci o Premiere, no en navegadores, QuickTime ni móviles (para compartir: «Visualmente idéntico»).";
+            if (!vplan.Copy) how += " Ojo: sin pérdida pesa mucho y tiene un bitrate enorme; las páginas web lo rechazan o lo recomprimen y se ve mal. Para subirlo usa «Para subir a la web».";
             if (vplan.Note != "") how += " " + vplan.Note;
             lblIdent.Text = how;
             tips.SetToolTip(lblIdent, how);
             QuickEstimate();
         }
 
+        // ---------- análisis ----------
+        public void LoadFile(string path)
+        {
+            if (!File.Exists(ffmpeg)) { MessageBox.Show(this, "Falta tools\\ffmpeg.exe", AppName); return; }
+            if (busy) return;
+            txtIn.Text = path;
+            string ext = Webm ? ".webm" : ".mp4";
+            txtOut.Text = Path.Combine(Path.GetDirectoryName(path), Path.GetFileNameWithoutExtension(path) + (path.ToLower().EndsWith(ext) ? "_conv" : "") + ext);
+            info = MovPlan.Parse(RunCapture("-hide_banner -i \"" + path + "\""), new FileInfo(path).Length);
+            string col = info.Prim != "" ? info.Prim + (info.Trc != info.Prim ? "/" + info.Trc : "") : info.Space != "" ? info.Space : "sin etiqueta";
+            lblInfo.Text = string.Format("Video: {0} ({1}, color {2})     Audio: {3}\nDuración: {4}     Peso: {5}",
+                info.VCodec, info.PixFmt, col, info.HasAudio ? info.ACodec : "no", TimeSpan.FromSeconds(Math.Round(info.Dur)), MB(info.Size));
+
+            Plan();
+        }
+
         // ---------- estimación ----------
+        int CapTotalKbps() { return (int)numKbps.Value; }
+
         void QuickEstimate()
         {
-            if (rIdent.Checked)
+            if (rWeb.Checked)
+            {
+                if (wplan.Copy) lblEst.Text = "~" + MB(info.Size) + "\n(el video ya cumple: se copia tal cual)";
+                else lblEst.Text = "Como mucho ~" + MB((long)(CapTotalKbps() * 1000.0 / 8 * info.Dur)) + "\n(" + CapTotalKbps() + " kbps máx.)\nPulsa «Calcular peso» para afinar";
+            }
+            else if (rIdent.Checked)
             {
                 if (vplan.Copy)
                 {
-                    string extra = aplan.Copy ? "\n(el video se copia tal cual)" : "\n(el audio " + info.ACodec + " pasa a " + (aplan.Exact ? "ALAC sin pérdida" : "AAC") + ": suele pesar algo menos)";
+                    string extra = aplan.Copy ? "\n(el video se copia tal cual)" : "\n(el audio " + info.ACodec + " pasa a " + (aplan.Exact ? "ALAC sin pérdida" : Webm ? "Opus" : "AAC") + ")";
                     lblEst.Text = "~" + MB(info.Size) + extra;
                 }
                 else lblEst.Text = "Pulsa «Calcular peso»\n(prueba la compresión sin pérdida\nen unos tramos del video)";
@@ -183,16 +232,18 @@ namespace MediaFlip
         void Estimate()
         {
             if (info == null || busy) return;
-            if (rSize.Checked || (rIdent.Checked && vplan.Copy)) { QuickEstimate(); return; }
+            if (rSize.Checked || (rIdent.Checked && vplan.Copy) || (rWeb.Checked && wplan.Copy)) { QuickEstimate(); return; }
             // codifica hasta 3 muestras de 4 s y extrapola
             btnEst.Enabled = false; lblEst.Text = "Calculando...";
             string inp = txtIn.Text;
-            string v = rIdent.Checked ? vplan.Args : MovPlan.Visual(info, (int)numCrf.Value);
-            string aud = rIdent.Checked ? aplan.Args : VisualAudioArgs();
+            bool web = rWeb.Checked;
+            string v = rIdent.Checked ? vplan.Args : wplan.Args;
+            string aud = rIdent.Checked ? aplan.Args : waplan.Args;
+            long capBytes = (long)(CapTotalKbps() * 1000.0 / 8 * info.Dur);
             new Thread(() =>
             {
                 double sampleLen = Math.Min(4, info.Dur), total = 0; int n = info.Dur > 20 ? 3 : 1;
-                string tmp = Path.Combine(Path.GetTempPath(), "mediaflip_est.mp4");
+                string tmp = Path.Combine(Path.GetTempPath(), "mediaflip_est" + (Webm ? ".webm" : ".mp4"));
                 for (int i = 0; i < n; i++)
                 {
                     double ss = n == 1 ? 0 : info.Dur * (i + 1) / (n + 1);
@@ -201,48 +252,44 @@ namespace MediaFlip
                 }
                 try { File.Delete(tmp); } catch { }
                 long est = (long)(total / (n * sampleLen) * info.Dur);
+                if (web && est > capBytes) est = capBytes;   // VP9 a una pasada no respeta el tope; la conversión real sí
                 string txt = "~" + MB(est) + "\n(" + (100.0 * est / info.Size).ToString("0", IC) + " % del original)";
                 BeginInvoke((MethodInvoker)delegate { lblEst.Text = txt; btnEst.Enabled = true; });
             }) { IsBackground = true }.Start();
         }
 
         // ---------- conversión ----------
-        string VisualAudioArgs()
+        string SizeAudioArgs()
         {
             if (!info.HasAudio) return "-an";
-            if (MovPlan.CanCopyAudio(info)) return "-c:a copy";
-            return rSize.Checked ? "-c:a aac -b:a " + AudioKbps() + "k" : "-c:a aac -b:a 320k";
+            if (MovPlan.CanCopyAudio(info, Webm) && info.AKbps > 0 && info.AKbps <= 320) return "-c:a copy";
+            return Webm ? "-c:a libopus -b:a " + (int)AudioKbps() + "k" : "-c:a aac -b:a " + (int)AudioKbps() + "k";
         }
 
         void Convert()
         {
             if (info == null) { MessageBox.Show(this, "Primero elige un video.", AppName); return; }
             string inp = txtIn.Text, outp = txtOut.Text;
+            string want = Webm ? ".webm" : ".mp4";
+            if (!outp.EndsWith(want, StringComparison.OrdinalIgnoreCase)) { outp = Path.ChangeExtension(outp, want); txtOut.Text = outp; }
             if (string.Equals(Path.GetFullPath(outp), Path.GetFullPath(inp), StringComparison.OrdinalIgnoreCase)) { MessageBox.Show(this, "La salida no puede ser el mismo archivo.", AppName); return; }
             if (File.Exists(outp) && MessageBox.Show(this, "Ya existe. ¿Reemplazar?", AppName, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
 
-            string pre = MovPlan.Prefix(inp);
-            string tail = MovPlan.Tail(outp);
             string[] passes;
             bool ident = rIdent.Checked, verify = ident && chkVerify.Checked;
             if (ident)
                 passes = new[] { MovPlan.IdenticalCommand(info, inp, outp, vplan, aplan) };
-            else if (rCrf.Checked)
-                passes = new[] { pre + MovPlan.Visual(info, (int)numCrf.Value) + " -fps_mode passthrough " + VisualAudioArgs() + tail };
+            else if (rWeb.Checked)
+                passes = MovPlan.WebCommands(inp, outp, wplan, waplan, Path.Combine(Path.GetTempPath(), "mediaflip_pass"));
             else
             {
                 double vk = VideoKbps();
                 if (vk < 100) { MessageBox.Show(this, "Ese peso es demasiado pequeño para la duración del video.", AppName); return; }
-                string v = MovPlan.Visual(info, 0).Replace(" -crf 0", "") + " -b:v " + (int)vk + "k -fps_mode passthrough";
-                string log = Path.Combine(Path.GetTempPath(), "mediaflip_pass");
-                bool x265 = v.Contains("libx265");
-                string stats = log.Replace("\\", "/").Replace(":", "\\:");
-                string p1 = x265 ? v.Replace("log-level=error", "log-level=error:pass=1:stats='" + stats + "'") : v + " -pass 1 -passlogfile \"" + log + "\"";
-                string p2 = x265 ? v.Replace("log-level=error", "log-level=error:pass=2:stats='" + stats + "'") : v + " -pass 2 -passlogfile \"" + log + "\"";
-                passes = new[] { pre + p1 + " -an -f mp4 NUL", pre + p2 + " " + VisualAudioArgs() + tail };
+                passes = MovPlan.SizeCommands(info, inp, outp, (int)vk, SizeAudioArgs(), Path.Combine(Path.GetTempPath(), "mediaflip_pass"));
             }
 
-            VideoPlan vp = vplan; AudioPlan ap = aplan;
+            VideoPlan vp = vplan, wp = wplan; AudioPlan ap = aplan;
+            bool web = rWeb.Checked;
             busy = true; cancel = false;
             btnConv.Text = "Cancelar"; bar.Value = 0; btnEst.Enabled = false;
             new Thread(() =>
@@ -252,7 +299,8 @@ namespace MediaFlip
                 for (int k = 0; k < passes.Length && ok && !cancel; k++)
                 {
                     int kk = k;
-                    string what = ident ? (vp.Copy ? "Copiando" : "Comprimiendo sin pérdida") : "Convirtiendo";
+                    bool copying = ident ? vp.Copy : (web && wp.Copy);
+                    string what = copying ? "Copiando" : ident ? "Comprimiendo sin pérdida" : "Convirtiendo";
                     ok = RunProgress(passes[k], pct => SetUi((int)((kk * 100 + pct) / steps), what + (passes.Length > 1 ? " (pasada " + (kk + 1) + "/2)" : "") + "... " + (int)pct + "%"));
                 }
                 ok = ok && !cancel && File.Exists(outp);
@@ -260,7 +308,9 @@ namespace MediaFlip
                 if (!ok) result = cancel ? "Cancelado." : "Error al convertir.";
                 else
                 {
-                    result = "Listo: " + MB(new FileInfo(outp).Length) + " (" + (100.0 * new FileInfo(outp).Length / info.Size).ToString("0", IC) + " % del original).";
+                    long len = new FileInfo(outp).Length;
+                    result = "Listo: " + MB(len) + " (" + (100.0 * len / info.Size).ToString("0", IC) + " % del original" +
+                             (info.Dur > 0 ? ", " + (int)(len * 8 / 1000 / info.Dur) + " kbps" : "") + ").";
                     if (verify)
                     {
                         string v = Verify(inp, outp, vp, ap, steps);
@@ -285,22 +335,22 @@ namespace MediaFlip
             Action<int, int, double> prog = (part, parts, pct) => SetUi((int)((baseStep * 100 + (part * 100 + pct) / parts) / steps), "Comprobando que es idéntico... " + (int)((part * 100 + pct) / parts) + "%");
             bool audio = info.HasAudio && ap.Exact;
             int parts = audio ? 4 : 2;
-            string h1 = RunHash(MovPlan.HashArgs(inp, true, vp.Copy, vp.CmpPixFmt), p => prog(0, parts, p));
+            string h1 = RunHash(MovPlan.HashArgs(inp, true, vp.Copy, vp.CmpPixFmt, null), p => prog(0, parts, p));
             if (cancel) return "";
-            string h2 = RunHash(MovPlan.HashArgs(outp, true, vp.Copy, vp.CmpPixFmt), p => prog(1, parts, p));
+            string h2 = RunHash(MovPlan.HashArgs(outp, true, vp.Copy, vp.CmpPixFmt, vp.CmpDecoder), p => prog(1, parts, p));
             if (cancel) return "";
             bool vOk = h1 != null && h1 == h2;
             bool aOk = true;
             if (audio)
             {
-                string a1 = RunHash(MovPlan.HashArgs(inp, false, ap.Copy, null), p => prog(2, parts, p));
-                string a2 = RunHash(MovPlan.HashArgs(outp, false, ap.Copy, null), p => prog(3, parts, p));
+                string a1 = RunHash(MovPlan.HashArgs(inp, false, ap.Copy, null, null), p => prog(2, parts, p));
+                string a2 = RunHash(MovPlan.HashArgs(outp, false, ap.Copy, null, null), p => prog(3, parts, p));
                 aOk = a1 != null && a1 == a2;
             }
             if (vOk && aOk)
             {
                 string s = "Comprobado: " + (info.HasAudio && audio ? "video y audio idénticos" : "video idéntico") + " al original, fotograma a fotograma.";
-                if (info.HasAudio && !ap.Exact) s += " (El audio " + info.ACodec + " no cabe sin pérdida en MP4: va en AAC 320k.)";
+                if (info.HasAudio && !ap.Exact) s += " (Audio: " + ap.Describe + ".)";
                 if (vp.Note != "") s += " " + vp.Note;
                 return s;
             }

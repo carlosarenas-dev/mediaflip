@@ -26,7 +26,7 @@ namespace MediaFlip
 
             swf = new SwfTab();
             mov = new MovTab();
-            header = new Header("Flash  →  GIF / WebP / APNG", "MOV  →  MP4");
+            header = new Header("Flash  →  GIF / WebP / APNG", "Video  →  MP4 / WebM");
             header.SelectedChanged += delegate { ShowTab(header.Selected); };
 
             // el orden importa: los controles Dock=Fill van antes que el Dock=Top
